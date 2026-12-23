@@ -1,0 +1,45 @@
+{
+  "policy_version": "2026-owasp-mcp-1.0",
+  "profile_name": "enterprise-mcp-gateway-baseline",
+  "default_action": "DENY",
+  "treat_tool_outputs_as_untrusted": true,
+  "mcp_controls": {
+    "oauth_audience_validation": true,
+    "ban_token_passthrough": true,
+    "stateless_server_handles": true,
+    "schema_hash_pinning": true,
+    "rootless_sandbox_required": true,
+    "trace_secret_redaction": true,
+    "kill_switch_enabled": true
+  },
+  "egress_allowlist": [
+    "api.github.com",
+    "api.internal.corp.example"
+  ],
+  "allowed_tools": {
+    "kb_search": {
+      "enforcement": "READ_ONLY",
+      "human_approval_required": false,
+      "max_calls_per_minute": 30,
+      "log_redaction": true
+    },
+    "sql_query": {
+      "enforcement": "READ_ONLY_PARAM",
+      "human_approval_required": false,
+      "max_calls_per_minute": 15,
+      "log_redaction": true
+    },
+    "send_email": {
+      "enforcement": "HITL_EXTERNAL",
+      "human_approval_required": true,
+      "max_calls_per_minute": 3,
+      "log_redaction": true
+    },
+    "shell_exec": {
+      "enforcement": "DENY_UNLESS_HITL",
+      "human_approval_required": true,
+      "max_calls_per_minute": 2,
+      "log_redaction": true
+    }
+  }
+}

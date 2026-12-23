@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://toolcallsecurity.com/schemas/mcp-policy-2026.schema.json",
+  "title": "OWASP MCP & ASI02 Tool-Call Runtime Guardrail Policy",
+  "type": "object",
+  "required": [
+    "policy_version",
+    "default_action",
+    "treat_tool_outputs_as_untrusted",
+    "mcp_controls",
+    "allowed_tools"
+  ],
+  "properties": {
+    "policy_version": { "type": "string", "minLength": 3 },
+    "profile_name": { "type": "string" },
+    "default_action": { "const": "DENY" },
+    "treat_tool_outputs_as_untrusted": { "const": true },
+    "egress_allowlist": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 3, "not": { "const": "*" } }
+    },
+    "mcp_controls": {
+      "type": "object",
+      "required": [
+        "oauth_audience_validation",
+        "ban_token_passthrough",
+        "schema_hash_pinning",
+        "rootless_sandbox_required",
+        "trace_secret_redaction"
+      ],
+      "properties": {
+        "oauth_audience_validation": { "type": "boolean" },
+        "ban_token_passthrough": { "type": "boolean" },
+        "stateless_server_handles": { "type": "boolean" },
+        "schema_hash_pinning": { "type": "boolean" },
+        "rootless_sandbox_required": { "type": "boolean" },
+        "trace_secret_redaction": { "type": "boolean" },
+        "kill_switch_enabled": { "type": "boolean" }
+      }
+    },
+    "allowed_tools": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["enforcement", "human_approval_required", "max_calls_per_minute", "log_redaction"],
+        "properties": {
+          "enforcement": { "type": "string", "minLength": 3 },
+          "human_approval_required": { "type": "boolean" },
+          "max_calls_per_minute": { "type": "integer", "minimum": 1, "maximum": 120 },
+          "log_redaction": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

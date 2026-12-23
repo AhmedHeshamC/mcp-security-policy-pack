@@ -1,0 +1,46 @@
+{
+  "policy_version": "2026-owasp-asi02-1.0",
+  "profile_name": "coding-agent-least-privilege",
+  "default_action": "DENY",
+  "treat_tool_outputs_as_untrusted": true,
+  "mcp_controls": {
+    "oauth_audience_validation": true,
+    "ban_token_passthrough": true,
+    "stateless_server_handles": true,
+    "schema_hash_pinning": true,
+    "rootless_sandbox_required": true,
+    "trace_secret_redaction": true,
+    "kill_switch_enabled": true
+  },
+  "egress_allowlist": [
+    "api.github.com",
+    "registry.npmjs.org",
+    "pypi.org"
+  ],
+  "allowed_tools": {
+    "file_read": {
+      "enforcement": "WORKSPACE_ROOT_ONLY",
+      "human_approval_required": false,
+      "max_calls_per_minute": 60,
+      "log_redaction": true
+    },
+    "file_write": {
+      "enforcement": "SANDBOX_ROOT_ONLY",
+      "human_approval_required": false,
+      "max_calls_per_minute": 20,
+      "log_redaction": true
+    },
+    "shell_exec": {
+      "enforcement": "DENY_UNLESS_HITL",
+      "human_approval_required": true,
+      "max_calls_per_minute": 4,
+      "log_redaction": true
+    },
+    "http_fetch": {
+      "enforcement": "EGRESS_ALLOWLIST",
+      "human_approval_required": true,
+      "max_calls_per_minute": 10,
+      "log_redaction": true
+    }
+  }
+}
