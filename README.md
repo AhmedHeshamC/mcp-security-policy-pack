@@ -1,10 +1,10 @@
-# OWASP MCP Security Policies & Offline Validator (2026)
+# MCP Security Policy Pack & Offline Validator (2026)
 
-Zero-dependency, fail-closed **Model Context Protocol (MCP)** & **OWASP ASI02 (Tool Misuse & Exploitation)** runtime guardrail policy templates, JSON Schema, and an offline Python CLI auditor for CI/CD pipelines.
+Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runtime guardrail policy templates (mapped for educational reference to the OWASP® MCP Top 10 & ASI02 categories), JSON Schema, and an offline Python CLI validator for CI/CD pipelines.
 
 ## Interactive Browser Companions (100% Client-Side · Zero Login)
 
-- **OWASP MCP Top 10 Security Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls and export a Markdown remediation report.
+- **Interactive MCP Security Posture Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls and export a Markdown remediation report.
 - **AI Agent Tool-Call Blast Radius & Policy Builder:** [toolcallsecurity.com](https://toolcallsecurity.com/) — simulate agent tool-call exposure (`shell_exec`, `sql_query`, `http_fetch`, `send_email`, `oauth_token_read`) and generate least-privilege runtime JSON policies.
 
 ---
@@ -67,6 +67,11 @@ python3 tests/test_extreme_prejudice.py
 - [Why Raw Token Passthrough Breaks MCP Security](https://modelcontextguard.com/mcp-token-passthrough-security/)
 - [Defending Against OWASP ASI02 Tool Misuse](https://toolcallsecurity.com/owasp-asi02-tool-misuse/)
 - [Blocking MCP Tool Description Poisoning at Runtime](https://toolcallsecurity.com/mcp-tool-poisoning-defense/)
+
+## Disclaimers & Trademark Notice
+
+- **Independent Community Resource (Not Affiliated):** This repository is an independent open-source project provided strictly for educational and informational reference **as-is with no warranty**; it is not formal security certification, penetration testing, or legal advice, and does not guarantee compliance with any standard.
+- **Trademark Attribution:** The OWASP® Word Mark is a registered trademark of OWASP Foundation, Inc. in the United States and other countries. This repository is not affiliated with, sponsored, or endorsed by OWASP Foundation, Inc., Anthropic, Cursor, or any third-party vendor. All third-party product names and trademarks belong to their respective owners.
 
 ## License
 
