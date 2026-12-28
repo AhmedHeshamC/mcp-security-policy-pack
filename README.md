@@ -25,7 +25,7 @@ The Model Context Protocol explicitly delegates security enforcement to implemen
 
 ## Included Policies
 
-- [`policies/owasp-mcp-enterprise-baseline.json`](policies/owasp-mcp-enterprise-baseline.json) — Full enterprise MCP gateway & authorization baseline aligned with the July 2026 stateless MCP specification.
+- [`policies/mcp-enterprise-guardrail-baseline.json`](policies/mcp-enterprise-guardrail-baseline.json) — Full enterprise MCP gateway & authorization baseline aligned with the July 2026 stateless MCP specification.
 - [`policies/owasp-asi02-coding-agent.json`](policies/owasp-asi02-coding-agent.json) — Least-privilege runtime guardrail profile for AI coding agents (Claude Code, Cursor, local dev agents).
 - [`policies/owasp-asi02-readonly-rag.json`](policies/owasp-asi02-readonly-rag.json) — Zero-mutation read-only profile for customer-facing RAG and support agents.
 - [`policies/mcp-policy.schema.json`](policies/mcp-policy.schema.json) — JSON Schema (Draft 2020-12) for editor autocomplete and validation.
@@ -37,7 +37,7 @@ The Model Context Protocol explicitly delegates security enforcement to implemen
 ### 1. Validate a Runtime Guardrail Policy (Fail-Closed)
 
 ```bash
-python3 validator/mcp_policy_check.py --policy policies/owasp-mcp-enterprise-baseline.json
+python3 validator/mcp_policy_check.py --policy policies/mcp-enterprise-guardrail-baseline.json
 python3 validator/mcp_policy_check.py --policy policies/owasp-asi02-coding-agent.json
 python3 validator/mcp_policy_check.py --policy policies/owasp-asi02-readonly-rag.json
 ```

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-OWASP MCP Top 10 & ASI02 Offline Security Validator (Zero External Dependencies).
+Independent MCP Runtime Guardrail & Config Validator (OWASP® MCP Top 10 / ASI02 Reference; Zero External Dependencies).
 
 Fail-closed CLI auditor for:
   1. Runtime tool-call guardrail policies (--policy <policy.json>)
@@ -206,7 +206,7 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="OWASP MCP Top 10 & ASI02 Offline Policy/Config Validator")
+    ap = argparse.ArgumentParser(description="Independent MCP Runtime Guardrail & Config Validator (OWASP MCP Top 10 / ASI02 Reference)")
     ap.add_argument("--policy", type=Path, help="Path to MCP tool-call guardrail policy JSON")
     ap.add_argument("--mcp-config", type=Path, help="Path to mcp.json server configuration file")
     args = ap.parse_args(argv)
