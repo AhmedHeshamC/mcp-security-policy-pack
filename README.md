@@ -6,6 +6,7 @@ Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runti
 
 - **Interactive MCP Security Posture Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls and export a Markdown remediation report.
 - **AI Agent Tool-Call Blast Radius & Policy Builder:** [toolcallsecurity.com](https://toolcallsecurity.com/) — simulate agent tool-call exposure (`shell_exec`, `sql_query`, `http_fetch`, `send_email`, `oauth_token_read`) and generate least-privilege runtime JSON policies.
+- **Know-Your-Agent (KYA) Identity, KYB & Sanctions Screening Calculator:** [kyascreening.com](https://kyascreening.com/) — model autonomous B2B AI agent identity verification, OFAC/sanctions screening latency, and financial/API tool-access risk.
 
 ---
 
