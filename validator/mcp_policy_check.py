@@ -106,8 +106,8 @@ DANGEROUS_ARG_PATTERNS = [
         r")",
         re.I,
     ),
-    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:env\s+)?(?:ba|z|k|da)?sh\b", re.I),
-    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:env\s+)?(?:python3?|node|perl|ruby)\b", re.I),
+    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:(?:/[\w./-]+/)?env\s+)?(?:/[\w./-]+/)?(?:ba|z|k|da)?sh\b", re.I),
+    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:(?:/[\w./-]+/)?env\s+)?(?:/[\w./-]+/)?(?:python3?|node|perl|ruby)\b", re.I),
     re.compile(r"--no-sandbox\b", re.I),
     re.compile(r"--allow-all\b", re.I),
     re.compile(r"--privileged\b", re.I),
@@ -134,6 +134,7 @@ REBINDING_SUFFIXES = (
     ".nip.io",
     ".sslip.io",
     ".xip.io",
+    ".traefik.me",
     ".localtest.me",
     ".lvh.me",
     ".vcap.me",
@@ -143,7 +144,7 @@ REBINDING_SUFFIXES = (
 LOCAL_HTTP_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 HOST_FLAG_NAMES = {"--host", "-h", "--bind", "--listen", "--addr", "--address", "--ip", "-l"}
-HOST_ENV_KEY_RE = re.compile(r"(?:^|_)(?:HOST|HOSTNAME|BIND|LISTEN|ADDR|ADDRESS|INTERFACE|IP)(?:$|_)", re.I)
+HOST_ENV_KEY_RE = re.compile(r"(?:^|_)(?:HOST|HOSTNAME|BIND|LISTEN|ADDR|ADDRESS|INTERFACE|IP|ENDPOINT|URL|URI|ORIGIN)(?:$|_)", re.I)
 
 SENSITIVE_PATH_PREFIXES = (
     "/etc",
@@ -226,11 +227,19 @@ def _is_unspecified_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
     return False
 
 
+CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+HIGH_RISK_SINGLE_TOKENS = HIGH_RISK_SHORT_TOKENS | {"bash", "shell", "exec", "powershell", "pwsh"}
+
+
 def _is_forbidden_internal_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     target = ip_obj.ipv4_mapped if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None else ip_obj
     if target.is_unspecified or target.is_link_local or target.is_multicast or target.is_reserved:
         return True
     if target.is_private and not target.is_loopback:
+        return True
+    if isinstance(target, ipaddress.IPv4Address) and target in CGNAT_NET:
+        return True
+    if not target.is_global and not target.is_loopback:
         return True
     return False
 
@@ -241,9 +250,12 @@ def _validate_egress_host(raw_host: Any) -> str | None:
     h = raw_host.strip().lower()
     if any(ch in h for ch in ("*", "/", ":", " ", "\t", "\n", "[", "]", "?", "#")):
         return f"WILDCARD_OR_UNSAFE_EGRESS: '{raw_host.strip()}' must be a bare public hostname"
-    if h in RESERVED_EGRESS_HOSTS or any(h.endswith(suf) for suf in REBINDING_SUFFIXES):
+    h_norm = h.rstrip(".")
+    if h.endswith("."):
+        return f"TRAILING_DOT_EGRESS_FORBIDDEN: '{raw_host.strip()}'"
+    if h_norm in RESERVED_EGRESS_HOSTS or any(h_norm.endswith(suf) for suf in REBINDING_SUFFIXES):
         return f"FORBIDDEN_OPEN_OR_LOCAL_EGRESS: '{raw_host.strip()}' is forbidden"
-    if _parse_ip_any(h) is not None:
+    if _parse_ip_any(h_norm) is not None:
         return f"RAW_IP_EGRESS_FORBIDDEN: '{raw_host.strip()}' (use explicit public domain name)"
     if len(h) > 253 or not PUBLIC_FQDN_RE.match(h):
         return f"INVALID_EGRESS_HOSTNAME: '{raw_host.strip()}' is not a valid public FQDN"
@@ -251,9 +263,10 @@ def _validate_egress_host(raw_host: Any) -> str | None:
 
 
 def _is_high_risk_tool(raw_name: str) -> bool:
+    de_camel = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw_name.strip()).lower()
     name = raw_name.strip().lower()
     parts = [p for p in re.split(r"[.:/]+|__+", name) if p]
-    for cand in [name, *parts]:
+    for cand in [name, de_camel, *parts]:
         if cand in HIGH_RISK_TOOLS or cand in HIGH_RISK_SHORT_TOKENS:
             return True
         for hr in HIGH_RISK_TOOLS:
@@ -264,6 +277,16 @@ def _is_high_risk_tool(raw_name: str) -> bool:
                 or cand.startswith(hr + "-")
             ):
                 return True
+    toks = [t for t in re.split(r"[.:/_-]+", de_camel) if t]
+    for t in toks:
+        if t in HIGH_RISK_SINGLE_TOKENS or t in HIGH_RISK_TOOLS:
+            return True
+    for i in range(len(toks) - 1):
+        if f"{toks[i]}_{toks[i + 1]}" in HIGH_RISK_TOOLS:
+            return True
+    for i in range(len(toks) - 2):
+        if f"{toks[i]}_{toks[i + 1]}_{toks[i + 2]}" in HIGH_RISK_TOOLS:
+            return True
     return False
 
 
@@ -405,6 +428,11 @@ def validate_policy_dict(data: dict[str, Any]) -> list[str]:
             if controls.get(req) is not True:
                 findings.append(f"CONTROL_NOT_ENFORCED: mcp_controls.{req} must be true")
 
+    if "blast_radius_score" in data:
+        brs = data.get("blast_radius_score")
+        if isinstance(brs, bool) or not isinstance(brs, int) or brs < 0 or brs > 100:
+            findings.append(f"INVALID_BLAST_RADIUS_SCORE: must be int 0..100, got {brs!r}")
+
     egress = data.get("egress_allowlist", [])
     if not isinstance(egress, list):
         findings.append("INVALID_EGRESS_ALLOWLIST: must be a list of hostnames")
@@ -425,6 +453,10 @@ def validate_policy_dict(data: dict[str, Any]) -> list[str]:
             if not isinstance(tcfg, dict):
                 findings.append(f"INVALID_TOOL_CONFIG ({tname}): must be object")
                 continue
+            if "blast_radius_score" in tcfg:
+                tbrs = tcfg.get("blast_radius_score")
+                if isinstance(tbrs, bool) or not isinstance(tbrs, int) or tbrs < 0 or tbrs > 100:
+                    findings.append(f"INVALID_BLAST_RADIUS_SCORE ({tname}): must be int 0..100, got {tbrs!r}")
             enf = tcfg.get("enforcement")
             if not isinstance(enf, str) or enf.strip() not in ALLOWED_ENFORCEMENTS:
                 findings.append(
@@ -446,9 +478,10 @@ def validate_policy_dict(data: dict[str, Any]) -> list[str]:
 
 def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
     findings: list[str] = []
+    _scan_obj_secrets(data, "mcpConfig", findings)
     servers = data.get("mcpServers")
     if not isinstance(servers, dict) or not servers:
-        return ["MISSING_OR_EMPTY_MCP_SERVERS_OBJECT"]
+        return [*findings, "MISSING_OR_EMPTY_MCP_SERVERS_OBJECT"]
 
     for sname, scfg in servers.items():
         if not isinstance(scfg, dict):
@@ -457,7 +490,7 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
         if not scfg or ("url" not in scfg and "command" not in scfg):
             findings.append(f"EMPTY_OR_INCOMPLETE_SERVER ({sname}): must define 'url' or 'command'")
 
-        # 1. Strict URL transport, userinfo, IP/IMDS/RFC1918 & DNS-rebinding validation
+        # 1. Strict URL transport, userinfo, IP/IMDS/RFC1918/CGNAT & DNS-rebinding validation
         url = scfg.get("url")
         if url is not None:
             if not isinstance(url, str) or not url.strip():
@@ -468,7 +501,7 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                 try:
                     parsed = urllib.parse.urlparse(u_clean)
                     scheme = (parsed.scheme or "").lower()
-                    host = (parsed.hostname or "").lower()
+                    host = (parsed.hostname or "").lower().rstrip(".")
                     has_userinfo = parsed.username is not None or parsed.password is not None
                 except ValueError:
                     scheme, host, has_userinfo = "", "", False
@@ -477,9 +510,9 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                 if scheme not in ("https", "http") or not host:
                     findings.append(f"INVALID_OR_UNSUPPORTED_URL ({sname}): {u_clean}")
                 else:
-                    if host in {"metadata.google.internal", "metadata", "instance-data"} or any(
-                        host.endswith(suf) for suf in (".nip.io", ".sslip.io", ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me")
-                    ):
+                    if host in RESERVED_EGRESS_HOSTS and host != "localhost":
+                        findings.append(f"FORBIDDEN_REBINDING_OR_METADATA_URL ({sname}): {u_clean}")
+                    elif any(host.endswith(suf) for suf in REBINDING_SUFFIXES):
                         findings.append(f"FORBIDDEN_REBINDING_OR_METADATA_URL ({sname}): {u_clean}")
                     ip_obj = _parse_ip_any(host)
                     if ip_obj is not None:
@@ -535,7 +568,7 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
             if rx.search(joined):
                 findings.append(f"DANGEROUS_COMMAND_FLAG ({sname}): matched {rx.pattern}")
 
-        # 3. Scan env & headers (enforce dict type, scan bind-all host vars, and scan all secrets)
+        # 3. Scan env & headers (enforce dict type, scan bind-all host vars, URLs, and all secrets)
         for section in ("env", "headers"):
             if section not in scfg:
                 continue
@@ -545,9 +578,26 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                     if not isinstance(v, str):
                         continue
                     _scan_secrets(v, f"{sname}.{section}.{k}", findings)
-                    if section == "env" and isinstance(k, str) and HOST_ENV_KEY_RE.search(k):
-                        if _is_bind_all_arg(v, allow_bare_zero=True):
-                            findings.append(f"EXPOSED_ALL_INTERFACES_ENV ({sname}.env.{k}): '{v}'")
+                    if section == "env":
+                        if isinstance(k, str) and HOST_ENV_KEY_RE.search(k):
+                            if _is_bind_all_arg(v, allow_bare_zero=True):
+                                findings.append(f"EXPOSED_ALL_INTERFACES_ENV ({sname}.env.{k}): '{v}'")
+                        v_strip = v.strip()
+                        if v_strip.lower().startswith(("http://", "https://")):
+                            try:
+                                ep = urllib.parse.urlparse(v_strip)
+                                eh = (ep.hostname or "").lower().rstrip(".")
+                            except ValueError:
+                                eh = ""
+                            if eh:
+                                if (eh in RESERVED_EGRESS_HOSTS and eh != "localhost") or any(eh.endswith(suf) for suf in REBINDING_SUFFIXES):
+                                    findings.append(f"FORBIDDEN_REBINDING_OR_METADATA_ENV_URL ({sname}.env.{k}): '{v_strip}'")
+                                eip = _parse_ip_any(eh)
+                                if eip is not None:
+                                    if _is_unspecified_ip(eip):
+                                        findings.append(f"EXPOSED_ALL_INTERFACES_ENV ({sname}.env.{k}): '{v_strip}'")
+                                    elif _is_forbidden_internal_ip(eip):
+                                        findings.append(f"FORBIDDEN_INTERNAL_OR_IMDS_ENV_URL ({sname}.env.{k}): '{v_strip}'")
             else:
                 findings.append(f"INVALID_SECTION_TYPE ({sname}.{section}): must be JSON object")
                 _scan_obj_secrets(sec_obj, f"{sname}.{section}", findings)

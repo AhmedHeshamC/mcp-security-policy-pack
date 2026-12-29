@@ -41,7 +41,7 @@
               ]
             },
             {
-              "pattern": "\\.(?:localhost|local|internal|nip\\.io|sslip\\.io|xip\\.io|localtest\\.me|lvh\\.me|vcap\\.me|home\\.arpa)$"
+              "pattern": "\\.(?:localhost|local|internal|nip\\.io|sslip\\.io|xip\\.io|traefik\\.me|localtest\\.me|lvh\\.me|vcap\\.me|home\\.arpa)$"
             }
           ]
         }
