@@ -25,7 +25,25 @@
         "maxLength": 253,
         "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
         "not": {
-          "enum": ["localhost", "0.0.0.0", "127.0.0.1", "169.254.169.254"]
+          "anyOf": [
+            {
+              "enum": [
+                "all",
+                "any",
+                "localhost",
+                "localhost.localdomain",
+                "metadata.google.internal",
+                "metadata",
+                "instance-data",
+                "0.0.0.0",
+                "127.0.0.1",
+                "169.254.169.254"
+              ]
+            },
+            {
+              "pattern": "\\.(?:localhost|local|internal|nip\\.io|sslip\\.io|xip\\.io|localtest\\.me|lvh\\.me|vcap\\.me|home\\.arpa)$"
+            }
+          ]
         }
       }
     },
@@ -54,7 +72,22 @@
         "type": "object",
         "required": ["enforcement", "human_approval_required", "max_calls_per_minute", "log_redaction"],
         "properties": {
-          "enforcement": { "type": "string", "minLength": 3 },
+          "enforcement": {
+            "type": "string",
+            "enum": [
+              "BROKERED_SCOPED",
+              "DENY_UNLESS_HITL",
+              "EGRESS_ALLOWLIST",
+              "HITL_EXTERNAL",
+              "ISOLATED_CONTEXT",
+              "RATE_LIMITED",
+              "READ_ONLY",
+              "READ_ONLY_PARAM",
+              "SANDBOX_ROOT_ONLY",
+              "TENANT_SCOPED_READ",
+              "WORKSPACE_ROOT_ONLY"
+            ]
+          },
           "human_approval_required": { "type": "boolean" },
           "max_calls_per_minute": { "type": "integer", "minimum": 1, "maximum": 120 },
           "log_redaction": { "const": true }

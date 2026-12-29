@@ -16,6 +16,7 @@ import argparse
 import ipaddress
 import json
 import re
+import socket
 import sys
 import urllib.parse
 from pathlib import Path
@@ -23,19 +24,53 @@ from typing import Any
 
 MAX_FILE_BYTES = 2 * 1024 * 1024  # 2 MB DoS ceiling
 
+ALLOWED_ENFORCEMENTS = frozenset({
+    "READ_ONLY",
+    "READ_ONLY_PARAM",
+    "TENANT_SCOPED_READ",
+    "WORKSPACE_ROOT_ONLY",
+    "SANDBOX_ROOT_ONLY",
+    "DENY_UNLESS_HITL",
+    "HITL_EXTERNAL",
+    "EGRESS_ALLOWLIST",
+    "BROKERED_SCOPED",
+    "ISOLATED_CONTEXT",
+    "RATE_LIMITED",
+})
+
 HIGH_RISK_TOOLS = {
     "shell_exec",
+    "shell_tool",
     "bash",
+    "bash_tool",
+    "shell",
     "exec",
+    "exec_command",
+    "execute_command",
+    "execute_shell",
     "run_command",
+    "run_shell",
+    "run_bash",
+    "terminal_exec",
+    "cmd_exec",
+    "powershell",
+    "pwsh",
     "oauth_token_read",
     "oauth_read",
+    "read_oauth_token",
     "read_secrets",
+    "secret_read",
+    "get_secret",
     "send_email",
+    "email_send",
     "slack_post",
     "sql_write",
+    "sql_exec",
     "wire_pay",
+    "wire_transfer",
 }
+
+HIGH_RISK_SHORT_TOKENS = {"sh", "zsh"}
 
 REQUIRED_TRUE_CONTROLS = (
     "oauth_audience_validation",
@@ -47,7 +82,14 @@ REQUIRED_TRUE_CONTROLS = (
 
 SECRET_PATTERNS = [
     ("OPENAI_OR_API_KEY", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
+    ("STRIPE_OR_WEBHOOK_KEY", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b|\bwhsec_[A-Za-z0-9]{16,}\b")),
     ("GITHUB_TOKEN", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("GITLAB_TOKEN", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}\b")),
+    ("ORG_OR_OAT_TOKEN", re.compile(r"\b[a-z]{3,16}_(?:oat|org|pat)_[A-Za-z0-9_-]{12,}\b")),
+    ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b")),
+    ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
+    ("HUGGINGFACE_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("NPM_TOKEN", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
     ("AWS_ACCESS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("BEARER_LITERAL", re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b")),
     ("PRIVATE_KEY_BLOCK", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
@@ -55,7 +97,17 @@ SECRET_PATTERNS = [
 
 DANGEROUS_ARG_PATTERNS = [
     re.compile(r"\bsudo\b", re.I),
-    re.compile(r"\brm\s+-rf\b", re.I),
+    re.compile(
+        r"\brm\s+(?:[^\n;&|]*\s)?(?:"
+        r"-[a-z]*r[a-z]*f[a-z]*\b|"
+        r"-[a-z]*f[a-z]*r[a-z]*\b|"
+        r"(?:-[a-z]*r[a-z]*\b|--recursive\b)[^\n;&|]*(?:-[a-z]*f[a-z]*\b|--force\b)|"
+        r"(?:-[a-z]*f[a-z]*\b|--force\b)[^\n;&|]*(?:-[a-z]*r[a-z]*\b|--recursive\b)"
+        r")",
+        re.I,
+    ),
+    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:env\s+)?(?:ba|z|k|da)?sh\b", re.I),
+    re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:env\s+)?(?:python3?|node|perl|ruby)\b", re.I),
     re.compile(r"--no-sandbox\b", re.I),
     re.compile(r"--allow-all\b", re.I),
     re.compile(r"--privileged\b", re.I),
@@ -71,10 +123,27 @@ RESERVED_EGRESS_HOSTS = {
     "localhost",
     "localhost.localdomain",
     "metadata.google.internal",
+    "metadata",
     "instance-data",
 }
 
+REBINDING_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".nip.io",
+    ".sslip.io",
+    ".xip.io",
+    ".localtest.me",
+    ".lvh.me",
+    ".vcap.me",
+    ".home.arpa",
+)
+
 LOCAL_HTTP_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+HOST_FLAG_NAMES = {"--host", "-h", "--bind", "--listen", "--addr", "--address", "--ip", "-l"}
+HOST_ENV_KEY_RE = re.compile(r"(?:^|_)(?:HOST|HOSTNAME|BIND|LISTEN|ADDR|ADDRESS|INTERFACE|IP)(?:$|_)", re.I)
 
 SENSITIVE_PATH_PREFIXES = (
     "/etc",
@@ -89,13 +158,20 @@ SENSITIVE_PATH_PREFIXES = (
 
 ENV_FILE_RE = re.compile(r"(?:^|/)\.env(?:\.[A-Za-z0-9_-]+)?$", re.I)
 SSH_PATH_RE = re.compile(r"(?:^|/)\.ssh(?:/|$)|(?:^|/)id_(?:rsa|ed25519|ecdsa)(?:\.pub)?$", re.I)
-BIND_ALL_HOST_RE = re.compile(
-    r"(?:^|[=:])(?:0\.0\.0\.0|\[::\]|::|0:0:0:0:0:0:0:0)(?:$|[/:])"
-)
+SUBTOKEN_SPLIT_RE = re.compile(r"[\s\"'`();,|&<>]+")
 
 
 def _reject_nonstandard_json_const(token: str) -> Any:
     raise ValueError(f"Non-standard JSON constant rejected: {token}")
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"Duplicate JSON key rejected: {k!r}")
+        obj[k] = v
+    return obj
 
 
 def load_json_safe(path: Path) -> tuple[Any | None, list[str]]:
@@ -111,12 +187,52 @@ def load_json_safe(path: Path) -> tuple[Any | None, list[str]]:
     except UnicodeDecodeError:
         return None, [f"INVALID_UTF8_BINARY: {path}"]
     try:
-        data = json.loads(raw, parse_constant=_reject_nonstandard_json_const)
+        data = json.loads(
+            raw,
+            parse_constant=_reject_nonstandard_json_const,
+            object_pairs_hook=_reject_duplicate_keys,
+        )
     except (json.JSONDecodeError, ValueError, RecursionError) as ex:
         return None, [f"INVALID_JSON: {ex}"]
     if not isinstance(data, dict):
         return None, [f"ROOT_NOT_OBJECT: expected JSON object, got {type(data).__name__}"]
     return data, []
+
+
+def _parse_ip_any(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    h = raw.strip().lower().strip("[]")
+    if not h:
+        return None
+    if "%" in h:
+        h = h.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(h)
+    except ValueError:
+        pass
+    # Handle integer, hex, octal, and shorthand IPv4 literals (e.g., 0, 0x0, 2130706433, 0177.0.0.1)
+    if re.fullmatch(r"[0-9a-fx.]+", h) and not h.startswith(".") and not h.endswith("."):
+        try:
+            return ipaddress.IPv4Address(socket.inet_aton(h))
+        except OSError:
+            pass
+    return None
+
+
+def _is_unspecified_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip_obj.is_unspecified:
+        return True
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped.is_unspecified
+    return False
+
+
+def _is_forbidden_internal_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    target = ip_obj.ipv4_mapped if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None else ip_obj
+    if target.is_unspecified or target.is_link_local or target.is_multicast or target.is_reserved:
+        return True
+    if target.is_private and not target.is_loopback:
+        return True
+    return False
 
 
 def _validate_egress_host(raw_host: Any) -> str | None:
@@ -125,17 +241,50 @@ def _validate_egress_host(raw_host: Any) -> str | None:
     h = raw_host.strip().lower()
     if any(ch in h for ch in ("*", "/", ":", " ", "\t", "\n", "[", "]", "?", "#")):
         return f"WILDCARD_OR_UNSAFE_EGRESS: '{raw_host.strip()}' must be a bare public hostname"
-    if h in RESERVED_EGRESS_HOSTS or h.endswith(".localhost") or h.endswith(".local"):
+    if h in RESERVED_EGRESS_HOSTS or any(h.endswith(suf) for suf in REBINDING_SUFFIXES):
         return f"FORBIDDEN_OPEN_OR_LOCAL_EGRESS: '{raw_host.strip()}' is forbidden"
-    # Reject raw IPv4 / IPv6 literals (incl. 0.0.0.0, 127.0.0.1, 169.254.169.254, ::)
-    try:
-        ipaddress.ip_address(h)
+    if _parse_ip_any(h) is not None:
         return f"RAW_IP_EGRESS_FORBIDDEN: '{raw_host.strip()}' (use explicit public domain name)"
-    except ValueError:
-        pass
     if len(h) > 253 or not PUBLIC_FQDN_RE.match(h):
         return f"INVALID_EGRESS_HOSTNAME: '{raw_host.strip()}' is not a valid public FQDN"
     return None
+
+
+def _is_high_risk_tool(raw_name: str) -> bool:
+    name = raw_name.strip().lower()
+    parts = [p for p in re.split(r"[.:/]+|__+", name) if p]
+    for cand in [name, *parts]:
+        if cand in HIGH_RISK_TOOLS or cand in HIGH_RISK_SHORT_TOKENS:
+            return True
+        for hr in HIGH_RISK_TOOLS:
+            if (
+                cand.endswith("_" + hr)
+                or cand.startswith(hr + "_")
+                or cand.endswith("-" + hr)
+                or cand.startswith(hr + "-")
+            ):
+                return True
+    return False
+
+
+def _check_single_path_candidate(c: str) -> bool:
+    p = c.strip().strip('"').strip("'")
+    if not p:
+        return False
+    while "//" in p:
+        p = p.replace("//", "/")
+    p_no_trail = p.rstrip("/") or "/"
+    p_low = p_no_trail.lower()
+    if p_no_trail == "/":
+        return True
+    for pref in SENSITIVE_PATH_PREFIXES:
+        if p_low == pref or p_low.startswith(pref + "/"):
+            return True
+    if SSH_PATH_RE.search(p_low):
+        return True
+    if ENV_FILE_RE.search(p_low):
+        return True
+    return False
 
 
 def _is_sensitive_path_token(raw_token: str) -> bool:
@@ -143,15 +292,22 @@ def _is_sensitive_path_token(raw_token: str) -> bool:
     if not tok:
         return False
 
-    # Inspect candidate path segments (handles --flag=/etc/passwd, -v /:/host, source=/etc,target=/mnt)
-    candidates: list[str] = [tok]
-    if "=" in tok:
-        candidates.append(tok.split("=", 1)[1].strip())
-    for seg in tok.split(","):
-        if "=" in seg:
-            candidates.append(seg.split("=", 1)[1].strip())
-        elif seg.strip():
-            candidates.append(seg.strip())
+    # Split compound shell / node -e / python -c strings into individual tokens
+    subtokens: list[str] = [tok]
+    for part in SUBTOKEN_SPLIT_RE.split(tok):
+        if part:
+            subtokens.append(part)
+
+    candidates: list[str] = []
+    for st in subtokens:
+        candidates.append(st)
+        if "=" in st:
+            candidates.append(st.split("=", 1)[1].strip())
+        for seg in st.split(","):
+            if "=" in seg:
+                candidates.append(seg.split("=", 1)[1].strip())
+            elif seg.strip():
+                candidates.append(seg.strip())
 
     # Docker/container bind-mount syntax: <host_path>:<container_path>[:ro|rw]
     for c in list(candidates):
@@ -162,38 +318,38 @@ def _is_sensitive_path_token(raw_token: str) -> bool:
             if right:
                 candidates.append(right.split(":", 1)[0].strip())
 
-    for c in candidates:
-        p = c.strip().strip('"').strip("'")
-        if not p:
-            continue
-        # Collapse duplicate slashes while preserving leading /
-        while "//" in p:
-            p = p.replace("//", "/")
-        p_no_trail = p.rstrip("/") or "/"
-        p_low = p_no_trail.lower()
-
-        if p_no_trail == "/":
-            return True
-        for pref in SENSITIVE_PATH_PREFIXES:
-            if p_low == pref or p_low.startswith(pref + "/"):
-                return True
-        if SSH_PATH_RE.search(p_low):
-            return True
-        if ENV_FILE_RE.search(p_low):
-            return True
-    return False
+    return any(_check_single_path_candidate(c) for c in candidates)
 
 
-def _is_bind_all_arg(raw_token: str) -> bool:
+def _is_bind_all_arg(raw_token: str, allow_bare_zero: bool = False) -> bool:
     t = raw_token.strip().lower()
     if not t:
         return False
-    if t in {"0.0.0.0", "::", "[::]", "::0", "0:0:0:0:0:0:0:0"}:
-        return True
-    if "0.0.0.0" in t or "[::]" in t:
-        return True
-    if BIND_ALL_HOST_RE.search(t):
-        return True
+    fragments: list[str] = [t]
+    for part in SUBTOKEN_SPLIT_RE.split(t):
+        if part:
+            fragments.append(part)
+            if "=" in part:
+                fragments.append(part.split("=", 1)[1].strip())
+
+    for frag in fragments:
+        f = frag.strip().strip('"').strip("'")
+        if not f:
+            continue
+        # Extract host from [ipv6]:port or ipv4:port
+        if f.startswith("[") and "]" in f:
+            f_host = f[1 : f.index("]")]
+        elif f.count(":") == 1 and "." in f:
+            f_host = f.split(":", 1)[0]
+        elif f.count(":") == 1 and f.split(":", 1)[0] in {"0", "0x0"}:
+            f_host = f.split(":", 1)[0]
+        else:
+            f_host = f
+        if not allow_bare_zero and f_host == "0" and "=" not in t:
+            continue
+        ip_obj = _parse_ip_any(f_host)
+        if ip_obj is not None and _is_unspecified_ip(ip_obj):
+            return True
     return False
 
 
@@ -203,8 +359,33 @@ def _scan_secrets(text: str, context: str, findings: list[str]) -> None:
             findings.append(f"HARDCODED_SECRET_{label} ({context})")
 
 
+def _scan_obj_secrets(obj: Any, context: str, findings: list[str], max_depth: int = 64) -> None:
+    stack: list[tuple[Any, str, int]] = [(obj, context, 0)]
+    depth_flagged = False
+    while stack:
+        cur, ctx, depth = stack.pop()
+        if depth > max_depth:
+            if not depth_flagged:
+                findings.append(f"EXCESSIVE_JSON_NESTING ({ctx}): depth > {max_depth}")
+                depth_flagged = True
+            continue
+        if isinstance(cur, str):
+            _scan_secrets(cur, ctx, findings)
+        elif isinstance(cur, dict):
+            for k, v in cur.items():
+                if isinstance(k, str):
+                    _scan_secrets(k, f"{ctx}.<key>", findings)
+                stack.append((v, f"{ctx}.{k}", depth + 1))
+        elif isinstance(cur, list):
+            for idx, item in enumerate(cur):
+                stack.append((item, f"{ctx}[{idx}]", depth + 1))
+
+
 def validate_policy_dict(data: dict[str, Any]) -> list[str]:
     findings: list[str] = []
+
+    # Full-object secret scan across profile_name, source, tool names, values, and extensions
+    _scan_obj_secrets(data, "policy", findings)
 
     pv = data.get("policy_version")
     if not isinstance(pv, str) or len(pv.strip()) < 3:
@@ -245,8 +426,10 @@ def validate_policy_dict(data: dict[str, Any]) -> list[str]:
                 findings.append(f"INVALID_TOOL_CONFIG ({tname}): must be object")
                 continue
             enf = tcfg.get("enforcement")
-            if not isinstance(enf, str) or len(enf.strip()) < 3:
-                findings.append(f"MISSING_ENFORCEMENT ({tname})")
+            if not isinstance(enf, str) or enf.strip() not in ALLOWED_ENFORCEMENTS:
+                findings.append(
+                    f"INVALID_OR_UNSAFE_ENFORCEMENT ({tname}): {enf!r} not in strict allowlist {sorted(ALLOWED_ENFORCEMENTS)}"
+                )
             if tcfg.get("log_redaction") is not True:
                 findings.append(f"LOG_REDACTION_DISABLED ({tname}): log_redaction must be true")
             cpm = tcfg.get("max_calls_per_minute")
@@ -255,7 +438,7 @@ def validate_policy_dict(data: dict[str, Any]) -> list[str]:
             hitl = tcfg.get("human_approval_required")
             if not isinstance(hitl, bool):
                 findings.append(f"INVALID_HITL_FLAG ({tname}): must be boolean")
-            elif tname.strip().lower() in HIGH_RISK_TOOLS and hitl is not True:
+            elif _is_high_risk_tool(tname) and hitl is not True:
                 findings.append(f"HIGH_RISK_TOOL_WITHOUT_HITL ({tname}): human_approval_required must be true")
 
     return findings
@@ -274,7 +457,7 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
         if not scfg or ("url" not in scfg and "command" not in scfg):
             findings.append(f"EMPTY_OR_INCOMPLETE_SERVER ({sname}): must define 'url' or 'command'")
 
-        # 1. Strict URL transport & hostname validation via urllib.parse.urlparse
+        # 1. Strict URL transport, userinfo, IP/IMDS/RFC1918 & DNS-rebinding validation
         url = scfg.get("url")
         if url is not None:
             if not isinstance(url, str) or not url.strip():
@@ -286,19 +469,24 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                     parsed = urllib.parse.urlparse(u_clean)
                     scheme = (parsed.scheme or "").lower()
                     host = (parsed.hostname or "").lower()
+                    has_userinfo = parsed.username is not None or parsed.password is not None
                 except ValueError:
-                    scheme, host = "", ""
+                    scheme, host, has_userinfo = "", "", False
+                if has_userinfo:
+                    findings.append(f"URL_USERINFO_CREDENTIALS ({sname}): remove embedded credentials from URL")
                 if scheme not in ("https", "http") or not host:
                     findings.append(f"INVALID_OR_UNSUPPORTED_URL ({sname}): {u_clean}")
                 else:
-                    is_unspec = False
-                    try:
-                        ip_obj = ipaddress.ip_address(host)
-                        is_unspec = ip_obj.is_unspecified
-                    except ValueError:
-                        is_unspec = host in {"0.0.0.0", "::", "0:0:0:0:0:0:0:0"}
-                    if is_unspec:
-                        findings.append(f"EXPOSED_ALL_INTERFACES ({sname}): {u_clean}")
+                    if host in {"metadata.google.internal", "metadata", "instance-data"} or any(
+                        host.endswith(suf) for suf in (".nip.io", ".sslip.io", ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me")
+                    ):
+                        findings.append(f"FORBIDDEN_REBINDING_OR_METADATA_URL ({sname}): {u_clean}")
+                    ip_obj = _parse_ip_any(host)
+                    if ip_obj is not None:
+                        if _is_unspecified_ip(ip_obj):
+                            findings.append(f"EXPOSED_ALL_INTERFACES ({sname}): {u_clean}")
+                        elif _is_forbidden_internal_ip(ip_obj):
+                            findings.append(f"FORBIDDEN_INTERNAL_OR_IMDS_IP ({sname}): {u_clean}")
                     if scheme == "http" and host not in LOCAL_HTTP_LOOPBACK_HOSTS:
                         findings.append(f"INSECURE_REMOTE_HTTP ({sname}): use https:// instead of {u_clean}")
 
@@ -318,26 +506,36 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                 findings.append(f"INVALID_ARGS_TYPE ({sname}): args must be a list of strings")
                 if isinstance(args, str):
                     cmd_parts.append(args)
+                    if _is_sensitive_path_token(args):
+                        findings.append(f"SENSITIVE_PATH_EXPOSURE ({sname}): '{args}'")
+                    if _is_bind_all_arg(args):
+                        findings.append(f"EXPOSED_ALL_INTERFACES_ARG ({sname}): '{args}'")
                     _scan_secrets(args, f"{sname}.args", findings)
             else:
+                prev_arg = ""
                 for idx, a in enumerate(args):
                     if not isinstance(a, str):
                         findings.append(f"INVALID_ARG_ELEMENT_TYPE ({sname}.args[{idx}]): must be string")
+                        prev_arg = ""
                         continue
                     cmd_parts.append(a)
                     norm = a.strip()
                     if _is_sensitive_path_token(norm):
                         findings.append(f"SENSITIVE_PATH_EXPOSURE ({sname}): '{norm}'")
-                    if _is_bind_all_arg(norm):
+                    allow_zero = prev_arg.lower() in HOST_FLAG_NAMES or norm.lower().startswith(
+                        ("--host=", "--bind=", "--listen=", "--addr=", "--address=", "--ip=")
+                    )
+                    if _is_bind_all_arg(norm, allow_bare_zero=allow_zero):
                         findings.append(f"EXPOSED_ALL_INTERFACES_ARG ({sname}): '{norm}'")
                     _scan_secrets(norm, f"{sname}.args[{idx}]", findings)
+                    prev_arg = norm
 
         joined = " ".join(cmd_parts)
         for rx in DANGEROUS_ARG_PATTERNS:
             if rx.search(joined):
                 findings.append(f"DANGEROUS_COMMAND_FLAG ({sname}): matched {rx.pattern}")
 
-        # 3. Scan env & headers (enforce dict type and scan even malformed lists for hardcoded secrets)
+        # 3. Scan env & headers (enforce dict type, scan bind-all host vars, and scan all secrets)
         for section in ("env", "headers"):
             if section not in scfg:
                 continue
@@ -347,14 +545,12 @@ def validate_mcp_config_dict(data: dict[str, Any]) -> list[str]:
                     if not isinstance(v, str):
                         continue
                     _scan_secrets(v, f"{sname}.{section}.{k}", findings)
+                    if section == "env" and isinstance(k, str) and HOST_ENV_KEY_RE.search(k):
+                        if _is_bind_all_arg(v, allow_bare_zero=True):
+                            findings.append(f"EXPOSED_ALL_INTERFACES_ENV ({sname}.env.{k}): '{v}'")
             else:
                 findings.append(f"INVALID_SECTION_TYPE ({sname}.{section}): must be JSON object")
-                if isinstance(sec_obj, list):
-                    for idx, item in enumerate(sec_obj):
-                        if isinstance(item, str):
-                            _scan_secrets(item, f"{sname}.{section}[{idx}]", findings)
-                elif isinstance(sec_obj, str):
-                    _scan_secrets(sec_obj, f"{sname}.{section}", findings)
+                _scan_obj_secrets(sec_obj, f"{sname}.{section}", findings)
 
     return findings
 
