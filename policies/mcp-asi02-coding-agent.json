@@ -1,5 +1,5 @@
 {
-  "policy_version": "2026-owasp-asi02-1.0",
+  "policy_version": "2026-mcp-guardrail-1.0",
   "profile_name": "coding-agent-least-privilege",
   "default_action": "DENY",
   "treat_tool_outputs_as_untrusted": true,

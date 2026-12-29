@@ -2,11 +2,13 @@
 """
 Extreme-Prejudice Adversarial QA Suite for mcp-security-policy-pack.
 
-Tortures every bundled policy, JSON schema, CLI validator, and README link with hostile
-and edge-case payloads to guarantee fail-closed behavior with zero unhandled exceptions.
+Tortures every bundled policy, JSON schema, CLI validator, and README/policy link with hostile
+and edge-case payloads (including all 19 security-bypass regression cases + toolcallsecurity.com
+generated JSON compatibility) to guarantee fail-closed behavior with zero unhandled exceptions.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -70,16 +72,60 @@ def assert_eq(actual, expected, msg: str) -> None:
         raise AssertionError(f"{msg}: expected {expected!r}, got {actual!r}")
 
 
-def test_bundled_policies_pass() -> None:
+def test_bundled_policies_and_schema() -> None:
     policy_files = [p for p in sorted(POLICIES_DIR.glob("*.json")) if not p.name.endswith(".schema.json")]
     assert len(policy_files) == 3, f"Expected 3 bundled policies, found {len(policy_files)}"
     for pf in policy_files:
+        assert not pf.name.lower().startswith("owasp-"), f"Banned owasp- prefix on policy filename: {pf.name}"
         res = run_cli("--policy", str(pf))
         assert_eq(res.returncode, 0, f"Bundled policy {pf.name} failed: {res.stdout} {res.stderr}")
-    # Also validate JSON schema parses cleanly
+
     schema = json.loads((POLICIES_DIR / "mcp-policy.schema.json").read_text(encoding="utf-8"))
     assert schema.get("$schema"), "Missing $schema"
-    print(f"  [PASS] 3/3 bundled policies + JSON schema valid")
+    assert not str(schema.get("title", "")).upper().startswith("OWASP"), "Schema title must not start with OWASP"
+    ctrls = schema["properties"]["mcp_controls"]["properties"]
+    for req_ctrl in (
+        "oauth_audience_validation",
+        "ban_token_passthrough",
+        "schema_hash_pinning",
+        "rootless_sandbox_required",
+        "trace_secret_redaction",
+    ):
+        assert_eq(ctrls[req_ctrl].get("const"), True, f"Schema control {req_ctrl} must enforce const: true")
+    log_red = schema["properties"]["allowed_tools"]["additionalProperties"]["properties"]["log_redaction"]
+    assert_eq(log_red.get("const"), True, "Schema allowed_tools.*.log_redaction must enforce const: true")
+    assert schema["properties"]["egress_allowlist"]["items"].get("pattern"), "Schema egress_allowlist needs FQDN pattern"
+
+    # Verify toolcallsecurity.com exact exported JSON shape validates cleanly (exit 0)
+    tcs_sample = {
+        "policy_version": "2026-mcp-guardrail-1.0",
+        "source": "toolcallsecurity.com",
+        "default_action": "DENY",
+        "blast_radius_score": 68,
+        "treat_tool_outputs_as_untrusted": True,
+        "mcp_controls": {
+            "oauth_audience_validation": True,
+            "ban_token_passthrough": True,
+            "stateless_server_handles": True,
+            "schema_hash_pinning": True,
+            "rootless_sandbox_required": True,
+            "trace_secret_redaction": True,
+            "kill_switch_enabled": True,
+        },
+        "egress_allowlist": ["api.internal.example"],
+        "allowed_tools": {
+            "sql_query": {"enforcement": "READ_ONLY_PARAM", "human_approval_required": True, "max_calls_per_minute": 3, "log_redaction": True},
+            "oauth_token_read": {"enforcement": "BROKERED_SCOPED", "human_approval_required": True, "max_calls_per_minute": 3, "log_redaction": True},
+            "send_email": {"enforcement": "HITL_EXTERNAL", "human_approval_required": True, "max_calls_per_minute": 15, "log_redaction": True},
+        },
+    }
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td) / "tcs_export.json"
+        tp.write_text(json.dumps(tcs_sample), encoding="utf-8")
+        res = run_cli("--policy", str(tp))
+        assert_eq(res.returncode, 0, f"toolcallsecurity.com exported policy failed CLI: {res.stdout}")
+
+    print("  [PASS] 3/3 bundled policies + strict JSON schema + toolcallsecurity.com export valid")
 
 
 def test_adversarial_policy_inputs() -> None:
@@ -105,7 +151,7 @@ def test_adversarial_policy_inputs() -> None:
             assert_eq(res.returncode, 1, f"Hostile file {fname} should exit 1, stdout={res.stdout}")
             assert "Traceback" not in res.stderr, f"Unhandled exception on {fname}: {res.stderr}"
 
-        # 2. Semantic security violations (each MUST exit 1)
+        # 2. Semantic security violations + ALL 7 egress bypasses + oauth_token_read/oauth_read HITL bypass
         base = json.loads((POLICIES_DIR / "mcp-enterprise-guardrail-baseline.json").read_text(encoding="utf-8"))
         mutants = [
             ("allow_default", {**base, "default_action": "ALLOW"}),
@@ -113,7 +159,17 @@ def test_adversarial_policy_inputs() -> None:
             ("passthrough_on", {**base, "mcp_controls": {**base["mcp_controls"], "ban_token_passthrough": False}}),
             ("wildcard_egress", {**base, "egress_allowlist": ["*.example.com"]}),
             ("open_egress_star", {**base, "egress_allowlist": ["*"]}),
+            ("egress_upper_ALL", {**base, "egress_allowlist": ["ALL"]}),
+            ("egress_upper_ANY", {**base, "egress_allowlist": ["ANY"]}),
+            ("egress_cidr_all", {**base, "egress_allowlist": ["0.0.0.0/0"]}),
+            ("egress_ipv6_unspec", {**base, "egress_allowlist": ["::"]}),
+            ("egress_aws_imds", {**base, "egress_allowlist": ["169.254.169.254"]}),
+            ("egress_localhost", {**base, "egress_allowlist": ["localhost"]}),
+            ("egress_loopback_ip", {**base, "egress_allowlist": ["127.0.0.1"]}),
+            ("egress_scheme_url", {**base, "egress_allowlist": ["https://evil.example"]}),
             ("shell_no_hitl", {**base, "allowed_tools": {**base["allowed_tools"], "shell_exec": {"enforcement": "RUN", "human_approval_required": False, "max_calls_per_minute": 5, "log_redaction": True}}}),
+            ("oauth_token_read_no_hitl", {**base, "allowed_tools": {**base["allowed_tools"], "oauth_token_read": {"enforcement": "READ", "human_approval_required": False, "max_calls_per_minute": 5, "log_redaction": True}}}),
+            ("oauth_read_no_hitl", {**base, "allowed_tools": {**base["allowed_tools"], "oauth_read": {"enforcement": "READ", "human_approval_required": False, "max_calls_per_minute": 5, "log_redaction": True}}}),
             ("negative_rate", {**base, "allowed_tools": {"kb_search": {"enforcement": "READ_ONLY", "human_approval_required": False, "max_calls_per_minute": -5, "log_redaction": True}}}),
             ("zero_rate", {**base, "allowed_tools": {"kb_search": {"enforcement": "READ_ONLY", "human_approval_required": False, "max_calls_per_minute": 0, "log_redaction": True}}}),
             ("huge_rate", {**base, "allowed_tools": {"kb_search": {"enforcement": "READ_ONLY", "human_approval_required": False, "max_calls_per_minute": 999999, "log_redaction": True}}}),
@@ -127,19 +183,22 @@ def test_adversarial_policy_inputs() -> None:
             assert_eq(res.returncode, 1, f"Mutant policy {label} should FAIL (exit 1), got exit {res.returncode}")
             assert "Traceback" not in res.stderr, f"Unhandled exception on {label}"
 
-    print("  [PASS] 20/20 hostile & mutated policy cases failed-closed with 0 crashes")
+    print(f"  [PASS] {len(raw_cases) + len(mutants)}/{len(raw_cases) + len(mutants)} hostile & mutated policy cases failed-closed with 0 crashes")
 
 
 def test_adversarial_mcp_configs() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # Clean secure mcp.json must PASS
+        # Clean secure mcp.json (including genuine local loopback http://127.0.0.1 & http://localhost & http://[::1]) must PASS
         clean = {
             "mcpServers": {
                 "docs-reader": {
                     "url": "https://mcp.internal.example/sse",
                     "headers": {"X-Workspace": "docs"},
+                },
+                "local-dev-http": {
+                    "url": "http://127.0.0.1:8080/mcp",
                 },
                 "local-sandbox": {
                     "command": "npx",
@@ -152,13 +211,27 @@ def test_adversarial_mcp_configs() -> None:
         res_ok = run_cli("--mcp-config", str(p_clean))
         assert_eq(res_ok.returncode, 0, f"Clean mcp.json failed: {res_ok.stdout}")
 
-        # Hostile mcp.json configs (each MUST exit 1)
+        # Hostile mcp.json configs (covering ALL 12+ R3-P6-02 bypasses — each MUST exit 1)
         bad_configs = [
-            ("secret_sk", {"mcpServers": {"a": {"env": {"OPENAI_KEY": "sk-1234567890abcdef123456"}}}}),
-            ("secret_ghp", {"mcpServers": {"a": {"env": {"GH_TOKEN": "ghp_1234567890abcdef1234567890"}}}}),
-            ("secret_bearer", {"mcpServers": {"a": {"headers": {"Authorization": "Bearer supersecrettoken1234567890"}}}}),
+            ("secret_sk", {"mcpServers": {"a": {"command": "node", "env": {"OPENAI_KEY": "sk-1234567890abcdef123456"}}}}),
+            ("secret_ghp", {"mcpServers": {"a": {"command": "node", "env": {"GH_TOKEN": "ghp_1234567890abcdef1234567890"}}}}),
+            ("secret_bearer", {"mcpServers": {"a": {"url": "https://mcp.example/sse", "headers": {"Authorization": "Bearer supersecrettoken1234567890"}}}}),
             ("exposed_0000", {"mcpServers": {"a": {"url": "http://0.0.0.0:6277/inspector"}}}),
             ("remote_http", {"mcpServers": {"a": {"url": "http://mcp.external-vendor.example/rpc"}}}),
+            ("localhost_prefix_spoof", {"mcpServers": {"a": {"url": "http://localhost.evil.example/mcp"}}}),
+            ("nipio_prefix_spoof", {"mcpServers": {"a": {"url": "http://127.0.0.1.nip.io/mcp"}}}),
+            ("padded_localhost_spoof", {"mcpServers": {"a": {"url": "  http://localhost.attacker.example/rpc"}}}),
+            ("ipv6_unspec_url", {"mcpServers": {"a": {"url": "https://[::]:6277/inspector"}}}),
+            ("ipv6_unspec_arg", {"mcpServers": {"a": {"command": "node", "args": ["srv.js", "--host", "::"]}}}),
+            ("etc_dir_slash", {"mcpServers": {"a": {"command": "mcp-fs", "args": ["/etc/"]}}}),
+            ("etc_passwd", {"mcpServers": {"a": {"command": "mcp-fs", "args": ["/etc/passwd"]}}}),
+            ("ssh_id_rsa", {"mcpServers": {"a": {"command": "mcp-fs", "args": ["~/.ssh/id_rsa"]}}}),
+            ("env_prod_file", {"mcpServers": {"a": {"command": "mcp-fs", "args": ["/app/.env.production"]}}}),
+            ("docker_root_bind", {"mcpServers": {"a": {"command": "docker", "args": ["run", "-v", "/:/host", "img"]}}}),
+            ("secret_in_args", {"mcpServers": {"a": {"command": "node", "args": ["srv.js", "--api-key=sk-1234567890abcdef123456"]}}}),
+            ("env_as_list_secret", {"mcpServers": {"a": {"command": "node", "env": ["OPENAI_KEY=sk-1234567890abcdef123456"]}}}),
+            ("args_as_string", {"mcpServers": {"a": {"command": "sh", "args": "sudo rm -rf /"}}}),
+            ("empty_server_obj", {"mcpServers": {"empty": {}}}),
             ("sudo_arg", {"mcpServers": {"a": {"command": "sudo", "args": ["node", "server.js"]}}}),
             ("nosandbox_arg", {"mcpServers": {"a": {"command": "chrome", "args": ["--no-sandbox"]}}}),
             ("ssh_mount", {"mcpServers": {"a": {"command": "mcp-fs", "args": ["~/.ssh"]}}}),
@@ -172,13 +245,14 @@ def test_adversarial_mcp_configs() -> None:
             assert_eq(res.returncode, 1, f"Hostile mcp.json '{label}' should exit 1, got {res.returncode}")
             assert "Traceback" not in res.stderr, f"Unhandled crash on {label}"
 
-    print("  [PASS] Clean mcp.json passed + 10/10 hostile mcp.json attacks caught")
+    print(f"  [PASS] Clean mcp.json passed + {len(bad_configs)}/{len(bad_configs)} hostile mcp.json attacks caught")
 
 
-def test_repo_hygiene_and_live_links() -> None:
+def test_repo_hygiene_and_live_links(skip_live_links: bool = False) -> None:
     for f in sorted(REPO_ROOT.rglob("*")):
-        if not f.is_file() or ".git" in f.parts:
+        if not f.is_file() or ".git" in f.parts or "__pycache__" in f.parts or f.suffix.lower() == ".pyc":
             continue
+        assert not f.name.lower().startswith("owasp-"), f"Forbidden owasp- prefixed filename: {f.relative_to(REPO_ROOT)}"
         txt = f.read_text(encoding="utf-8", errors="ignore")
         hash_hit = find_forbidden_hash_leak(txt)
         assert hash_hit is None, f"Isolated token leak ({hash_hit}) in {f.relative_to(REPO_ROOT)}"
@@ -187,23 +261,33 @@ def test_repo_hygiene_and_live_links() -> None:
         assert not UK_SPELLINGS.search(txt), f"UK spelling in {f.relative_to(REPO_ROOT)}"
         assert not GENERIC_LEAKS.search(txt), f"Private/marketplace leak in {f.relative_to(REPO_ROOT)}"
 
-    # Verify all HTTPS links in README.md return HTTP 200 live
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    urls = sorted(set(re.findall(r"https://[^\s)\]>\"']+", readme)))
-    assert len(urls) >= 6, f"Expected >=6 live links in README.md, got {len(urls)}"
+    if skip_live_links:
+        print("  [PASS] Repo hygiene clean (0 leaks, 0 owasp- filenames; live links skipped)")
+        return
+
+    # Verify all HTTPS links in README.md AND policies/*.json return HTTP 200 live
+    link_sources = [(REPO_ROOT / "README.md").read_text(encoding="utf-8")]
+    for pj in sorted(POLICIES_DIR.glob("*.json")):
+        link_sources.append(pj.read_text(encoding="utf-8"))
+    urls = sorted(set(re.findall(r"https://[^\s)\]>\"']+", "\n".join(link_sources))))
+    urls = [u for u in urls if not u.startswith("https://json-schema.org/")]
+    assert len(urls) >= 7, f"Expected >=7 live links in README + policies, got {len(urls)}"
     for u in urls:
         req = urllib.request.Request(u, headers={"User-Agent": "ExtremeQA/1.0"})
         with urllib.request.urlopen(req, timeout=15) as r:
-            assert_eq(r.status, 200, f"README link {u} returned HTTP {r.status}")
-    print(f"  [PASS] Repo hygiene clean (0 leaks) + {len(urls)}/{len(urls)} README live links HTTP 200")
+            assert_eq(r.status, 200, f"Live link {u} returned HTTP {r.status}")
+    print(f"  [PASS] Repo hygiene clean (0 leaks, 0 owasp- filenames) + {len(urls)}/{len(urls)} live links HTTP 200")
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skip-live-links", action="store_true")
+    args = ap.parse_args()
     print("=== Running Extreme-Prejudice Adversarial QA on mcp-security-policy-pack ===")
-    test_bundled_policies_pass()
+    test_bundled_policies_and_schema()
     test_adversarial_policy_inputs()
     test_adversarial_mcp_configs()
-    test_repo_hygiene_and_live_links()
+    test_repo_hygiene_and_live_links(skip_live_links=args.skip_live_links)
     print("\nOSS_EXTREME_QA_ALL_PASS: 0 defects across all policies, CLI attacks, hygiene & live links!")
     return 0
 
