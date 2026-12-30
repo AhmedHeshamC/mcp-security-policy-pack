@@ -33,15 +33,21 @@
                 "localhost",
                 "localhost.localdomain",
                 "metadata.google.internal",
+                "metadata.goog",
+                "metadata.azure.com",
+                "metadata.tencentyun.com",
+                "metadata.packet.net",
+                "metadata.platformequinix.com",
                 "metadata",
                 "instance-data",
                 "0.0.0.0",
                 "127.0.0.1",
-                "169.254.169.254"
+                "169.254.169.254",
+                "100.100.100.200"
               ]
             },
             {
-              "pattern": "\\.(?:localhost|local|internal|nip\\.io|sslip\\.io|xip\\.io|traefik\\.me|localtest\\.me|lvh\\.me|vcap\\.me|home\\.arpa)$"
+              "pattern": "\\.(?:localhost|local|localdomain|internal|nip\\.io|sslip\\.io|xip\\.io|rbndr\\.us|1u\\.ms|traefik\\.me|localtest\\.me|lvh\\.me|vcap\\.me|home\\.arpa)$"
             }
           ]
         }
@@ -54,7 +60,8 @@
         "ban_token_passthrough",
         "schema_hash_pinning",
         "rootless_sandbox_required",
-        "trace_secret_redaction"
+        "trace_secret_redaction",
+        "kill_switch_enabled"
       ],
       "properties": {
         "oauth_audience_validation": { "const": true },
@@ -63,11 +70,12 @@
         "schema_hash_pinning": { "const": true },
         "rootless_sandbox_required": { "const": true },
         "trace_secret_redaction": { "const": true },
-        "kill_switch_enabled": { "type": "boolean" }
+        "kill_switch_enabled": { "const": true }
       }
     },
     "allowed_tools": {
       "type": "object",
+      "minProperties": 1,
       "additionalProperties": {
         "type": "object",
         "required": ["enforcement", "human_approval_required", "max_calls_per_minute", "log_redaction"],
