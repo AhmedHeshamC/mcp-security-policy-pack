@@ -4,7 +4,7 @@ Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runti
 
 ## Interactive Browser Companions (100% Client-Side · Zero Login)
 
-- **Interactive MCP Security Posture Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls and export a Markdown remediation report.
+- **Interactive MCP Security Posture Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls, export a Markdown remediation report, or download the optional [2027 Enterprise MCP Gateway & OAuth 2.1 Audit Kit](https://modelcontextguard.com/#toolkit).
 - **AI Agent Tool-Call Blast Radius & Policy Builder:** [toolcallsecurity.com](https://toolcallsecurity.com/) — simulate agent tool-call exposure (`shell_exec`, `sql_query`, `http_fetch`, `send_email`, `oauth_token_read`), generate least-privilege runtime JSON policies, or download the optional [2027 Tool-Call Security & MCP Defense Kit](https://toolcallsecurity.com/#toolkit).
 - **Know Your Agent (KYA) Payment Risk & Pre-Settlement Policy Calculator:** [kyascreening.com](https://kyascreening.com/) — model autonomous B2B AI agent payment exposure across Card, HTTP x402 stablecoin, and OFAC screening rails and export pre-settlement KYA policy JSON.
 
