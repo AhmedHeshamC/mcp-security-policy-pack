@@ -5,7 +5,7 @@ Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runti
 ## Interactive Browser Companions (100% Client-Side · Zero Login)
 
 - **Interactive MCP Security Posture Auditor:** [modelcontextguard.com](https://modelcontextguard.com/) — score 12 MCP gateway, OAuth audience, sandboxing, and schema-pinning controls and export a Markdown remediation report.
-- **AI Agent Tool-Call Blast Radius & Policy Builder:** [toolcallsecurity.com](https://toolcallsecurity.com/) — simulate agent tool-call exposure (`shell_exec`, `sql_query`, `http_fetch`, `send_email`, `oauth_token_read`) and generate least-privilege runtime JSON policies.
+- **AI Agent Tool-Call Blast Radius & Policy Builder:** [toolcallsecurity.com](https://toolcallsecurity.com/) — simulate agent tool-call exposure (`shell_exec`, `sql_query`, `http_fetch`, `send_email`, `oauth_token_read`), generate least-privilege runtime JSON policies, or download the optional [2027 Tool-Call Security & MCP Defense Kit](https://toolcallsecurity.com/#toolkit).
 - **Know Your Agent (KYA) Payment Risk & Pre-Settlement Policy Calculator:** [kyascreening.com](https://kyascreening.com/) — model autonomous B2B AI agent payment exposure across Card, HTTP x402 stablecoin, and OFAC screening rails and export pre-settlement KYA policy JSON.
 
 ---
@@ -73,7 +73,7 @@ python3 tests/test_extreme_prejudice.py
 
 - **Independent Community Resource (Not Affiliated):** This repository is an independent open-source project provided strictly for educational and informational reference **as-is with no warranty**; it is not formal security certification, penetration testing, or legal advice, and does not guarantee compliance with any standard.
 - **Trademark Attribution:** The OWASP® Word Mark is a registered trademark of OWASP Foundation, Inc. in the United States and other countries. This repository is not affiliated with, sponsored, or endorsed by OWASP Foundation, Inc., Anthropic, Cursor, or any third-party vendor. All third-party product names and trademarks belong to their respective owners.
-- **Privacy Notice:** This repository and its Python CLI validator run 100% offline with zero network calls, zero tracking cookies, and zero telemetry; linked browser companion sites run client-side with cookie-free aggregate Cloudflare Web Analytics and transmit inquiry fields only if you submit an optional contact form.
+- **Privacy Notice:** This repository and its Python CLI validator run 100% offline with zero network calls, zero tracking cookies, and zero telemetry; linked browser companion sites run client-side with cookie-free aggregate Cloudflare Web Analytics, transmit inquiry fields only if you submit an optional contact form, and process optional downloadable toolkit checkouts externally via Polar.sh.
 
 ## License
 
