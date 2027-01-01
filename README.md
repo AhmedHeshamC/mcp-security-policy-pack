@@ -1,4 +1,4 @@
-# MCP Security Policy Pack & Offline Validator (2026)
+# MCP Security Policy Pack & Offline Validator (2027)
 
 Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runtime guardrail policy templates (mapped for educational reference to the OWASP® MCP Top 10 & ASI02 categories), JSON Schema, and an offline Python CLI validator for CI/CD pipelines.
 
@@ -10,7 +10,7 @@ Independent, zero-dependency, fail-closed **Model Context Protocol (MCP)** runti
 
 ---
 
-## Why This Exists (2026 Threat Model)
+## Why This Exists (2027 Threat Model)
 
 The Model Context Protocol explicitly delegates security enforcement to implementing teams. Production incidents (including `CVE-2025-49596` on exposed MCP Inspector instances, malicious third-party MCP packages, and `tools/list` description rug-pulls) require deterministic guardrails enforced **outside** the LLM context window:
 
@@ -64,7 +64,7 @@ python3 tests/test_extreme_prejudice.py
 
 ## Reference Guides
 
-- [2026 OWASP MCP Top 10 Security Checklist](https://modelcontextguard.com/owasp-mcp-top-10-checklist/)
+- [2027 OWASP MCP Top 10 Security Checklist](https://modelcontextguard.com/owasp-mcp-top-10-checklist/)
 - [Why Raw Token Passthrough Breaks MCP Security](https://modelcontextguard.com/mcp-token-passthrough-security/)
 - [Defending Against OWASP ASI02 Tool Misuse](https://toolcallsecurity.com/owasp-asi02-tool-misuse/)
 - [Blocking MCP Tool Description Poisoning at Runtime](https://toolcallsecurity.com/mcp-tool-poisoning-defense/)
